@@ -90,6 +90,10 @@ fun App(state: AppState) {
             }
             ToastHost(state)
         }
+
+        state.update?.let { UpdateDialog(state, it) }
+        if (state.updateProgress >= 0) DownloadDialog(state)
+        state.readyInstaller?.let { InstallReadyDialog(state, it) }
         LaunchedEffect(state.toast) {
             if (state.toast != null) {
                 delay(3500)
@@ -586,6 +590,11 @@ private fun SoundPanel(state: AppState) {
         }
         Spacer(Modifier.height(8.dp))
 
+        Btn("🔄 تحقق من التحديث", C_TEAL, Modifier.fillMaxWidth()) {
+            state.checkUpdates(silent = false)
+        }
+        Spacer(Modifier.height(8.dp))
+
         Btn("📜 السجل (${state.history.size})", C_GOLD, Modifier.fillMaxWidth(), textColor = C_BG2) {
             if (state.history.isEmpty()) state.toast("السجل فاضي لسه") else historyOpen = true
         }
@@ -663,6 +672,85 @@ private fun HistoryDialog(state: AppState, onDismiss: () -> Unit) {
                 state.clearHistory()
                 onDismiss()
             }) { Text("مسح السجل", color = C_REDBTN) }
+        }
+    )
+}
+
+// ---------- التحديث ----------
+
+@Composable
+private fun UpdateDialog(state: AppState, info: UpdateInfo) {
+    AlertDialog(
+        onDismissRequest = { state.update = null },
+        containerColor = C_CARD,
+        title = { Text("تحديث جديد ${info.name}", color = C_GOLD, fontSize = 16.sp) },
+        text = {
+            Text(
+                info.notes.ifBlank { "فيه نسخة أحدث من التطبيق." },
+                color = Color.White, fontSize = 14.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { state.startUpdate() }) { Text("نزّل", color = C_GOLD) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { state.skipUpdate() }) {
+                    Text("تخطي دي النسخة", color = C_GRAY)
+                }
+                TextButton(onClick = { state.update = null }) {
+                    Text("بعدين", color = C_GRAY)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun DownloadDialog(state: AppState) {
+    val pct = state.updateProgress.coerceIn(0, 100)
+    AlertDialog(
+        onDismissRequest = {},
+        containerColor = C_CARD,
+        title = { Text("بنزّل التحديث…", color = C_GOLD, fontSize = 16.sp) },
+        text = {
+            Column {
+                Text("$pct%", color = Color.White, fontSize = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                        .background(C_BORDER)
+                ) {
+                    Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(C_GOLD))
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+private fun InstallReadyDialog(state: AppState, f: File) {
+    val lower = f.name.lowercase(Locale.US)
+    val isInstaller = lower.endsWith(".msi") || lower.endsWith(".exe")
+    AlertDialog(
+        onDismissRequest = { state.dismissInstaller() },
+        containerColor = C_CARD,
+        title = { Text("التحديث جاهز", color = C_GOLD, fontSize = 16.sp) },
+        text = {
+            Text(
+                if (isInstaller) "التطبيق هيتقفل دلوقتي، والمثبّت هيفتح بعد 3 ثواني عشان يحدّث الملفات."
+                else "الملف نزل في: ${f.absolutePath}",
+                color = Color.White, fontSize = 14.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { state.installUpdate() }) {
+                Text(if (isInstaller) "قفل وافتح المثبّت" else "افتح الفولدر", color = C_GOLD)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { state.dismissInstaller() }) { Text("بعدين", color = C_GRAY) }
         }
     )
 }

@@ -176,6 +176,13 @@ class AppState {
     var toast by mutableStateOf<String?>(null)
     var notifyEvent by mutableStateOf<NotifyEvent?>(null)
 
+    // ---- التحديث الذاتي
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updateProgress by mutableStateOf(-1)      // -1 يعني مفيش تحميل شغال
+    var readyInstaller by mutableStateOf<File?>(null)
+    var skipCode: Int = 0
+    var onExit: (() -> Unit)? = null
+
     private var notifySeq = 0
     var window: java.awt.Window? = null
     private var started = false
@@ -235,6 +242,7 @@ class AppState {
         tonePath = store.str("toneFile", "")
         toneLabel = store.str("toneLabel", "الافتراضية").ifBlank { "الافتراضية" }
         volume = (store.int("volume", 80).coerceIn(0, 100)) / 100f
+        skipCode = store.int("skipCode", 0)
         if (tonePath.isNotBlank() && !File(tonePath).exists()) {
             tonePath = ""
             toneLabel = "الافتراضية"
@@ -617,6 +625,35 @@ class AppState {
 
     fun toast(msg: String) {
         toast = msg
+    }
+
+    // ---------- التحديث ----------
+
+    fun checkUpdates(silent: Boolean) = Updater.check(this, silent)
+
+    fun startUpdate() {
+        val info = update ?: return
+        Updater.download(this, info)
+    }
+
+    fun skipUpdate() {
+        val info = update
+        if (info != null) {
+            skipCode = info.code
+            store.set("skipCode", info.code)
+            store.save()
+        }
+        update = null
+        toast("تمام، مش هسألك تاني عن النسخة دي")
+    }
+
+    fun installUpdate() {
+        val f = readyInstaller ?: return
+        Updater.install(this, f)
+    }
+
+    fun dismissInstaller() {
+        readyInstaller = null
     }
 
     /** إشعار ويندوز (بيتبعت من التراى). */

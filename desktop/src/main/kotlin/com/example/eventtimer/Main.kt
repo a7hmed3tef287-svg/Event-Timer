@@ -33,6 +33,9 @@ fun main() {
     state.start()
 
     application {
+        state.onExit = { exitApplication() }
+        LaunchedEffect(Unit) { state.checkUpdates(silent = true) }
+
         val windowState = rememberWindowState(
             size = DpSize(560.dp, 860.dp),
             position = WindowPosition(Alignment.Center)
