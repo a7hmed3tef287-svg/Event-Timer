@@ -36,6 +36,11 @@ import java.time.format.DateTimeFormatter
 import java.io.File
 
 abstract class ToolsActivity : BaseActivity() {
+
+    companion object {
+        private const val REQ_EXPORT = 501
+        private const val REQ_IMPORT = 502
+    }
     fun pickColor(n: String) {
         AlertDialog.Builder(this).setTitle("لون: $n")
             .setItems(palette.map { it.second }.toTypedArray()) { _, i ->
@@ -240,7 +245,11 @@ abstract class ToolsActivity : BaseActivity() {
 
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
-        if (req == 77 && res == RESULT_OK) {
+        if (req == REQ_EXPORT && res == RESULT_OK) {
+            data?.data?.let { exportTo(it) }
+        } else if (req == REQ_IMPORT && res == RESULT_OK) {
+            data?.data?.let { importFrom(it) }
+        } else if (req == 77 && res == RESULT_OK) {
             val u: Uri? = data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
             val sp = getSharedPreferences("t", MODE_PRIVATE)
             sp.edit().putString("tone", u?.toString() ?: "").apply()
@@ -375,9 +384,203 @@ abstract class ToolsActivity : BaseActivity() {
         updBtn.setOnClickListener { Updater.check(this, false) }
         soundPanel.addView(updBtn, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
 
+        val bakRow = LinearLayout(this)
+        bakRow.orientation = LinearLayout.HORIZONTAL
+        val exp = btn("💾 نسخة احتياطية", "#4DABF7")
+        exp.textSize = 13f
+        exp.setOnClickListener { exportBackup() }
+        val imp = btn("📥 استرجاع نسخة", "#B197FC")
+        imp.textSize = 13f
+        imp.setOnClickListener { importBackup() }
+        val b1 = LinearLayout.LayoutParams(0, dp(48), 1f)
+        b1.marginEnd = dp(6)
+        bakRow.addView(exp, b1)
+        bakRow.addView(imp, LinearLayout.LayoutParams(0, dp(48), 1f))
+        soundPanel.addView(bakRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val histBtn = btn("📜 السجل", "#FFD166")
+        histBtn.textSize = 13f
+        histBtn.setTextColor(Color.parseColor("#1B1F3B"))
+        histBtn.setOnClickListener { showHistory() }
+        soundPanel.addView(histBtn, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+
         soundToggle.setOnClickListener {
             soundPanel.visibility =
                 if (soundPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+    }
+
+    // ================= نسخة احتياطية / استرجاع =================
+
+    private fun sp() = getSharedPreferences("t", MODE_PRIVATE)
+
+    fun exportBackup() {
+        try {
+            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "event-timer-backup.json")
+            }
+            startActivityForResult(i, REQ_EXPORT)
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
+        }
+    }
+
+    fun importBackup() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(i, REQ_IMPORT)
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
+        }
+    }
+
+    private fun exportTo(uri: Uri) {
+        try {
+            val o = JSONObject()
+            sp().all.forEach { (k, v) ->
+                when (v) {
+                    is Boolean -> o.put(k, v)
+                    is Int -> o.put(k, v)
+                    is Long -> o.put(k, v)
+                    is Float -> o.put(k, v.toDouble())
+                    is String -> o.put(k, v)
+                }
+            }
+            o.put("_backup", 1)
+            o.put("_exportedAt", System.currentTimeMillis())
+            val out = contentResolver.openOutputStream(uri)
+            if (out == null) {
+                Toast.makeText(this, "مش قادر أكتب الملف", Toast.LENGTH_LONG).show()
+                return
+            }
+            out.use { it.write(o.toString().toByteArray()) }
+            Toast.makeText(this, "اتعملت نسخة احتياطية ✅", Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
+        }
+    }
+
+    private fun importFrom(uri: Uri) {
+        try {
+            val txt = contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+            if (txt.isNullOrBlank()) {
+                Toast.makeText(this, "الملف فاضي", Toast.LENGTH_LONG).show()
+                return
+            }
+            val o = JSONObject(txt)
+            AlertDialog.Builder(this)
+                .setTitle("استرجاع نسخة احتياطية")
+                .setMessage("ده هيستبدل المؤقتات والحسابات والروابط والألوان والنغمة اللي عندك دلوقتي. نكمل؟")
+                .setPositiveButton("استرجع") { _, _ -> applyBackup(o) }
+                .setNegativeButton("إلغاء", null)
+                .show()
+        } catch (e: Throwable) {
+            showError("الملف ده مش نسخة احتياطية صالحة.\n\n" + android.util.Log.getStackTraceString(e))
+        }
+    }
+
+    private fun applyBackup(o: JSONObject) {
+        try {
+            // نلغي المنبهات القديمة الأول عشان مايفضلش حاجة شغالة من قبل الاسترجاع.
+            items.forEach {
+                try {
+                    Scheduler.cancel(this, it.id, it.name)
+                } catch (_: Throwable) {
+                }
+            }
+            val ed = sp().edit()
+            ed.clear()
+            o.keys().forEach { k ->
+                if (k.startsWith("_")) return@forEach
+                when (val v = o.opt(k)) {
+                    is Boolean -> ed.putBoolean(k, v)
+                    is Int -> ed.putInt(k, v)
+                    is Long -> if (v in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) ed.putInt(k, v.toInt()) else ed.putLong(k, v)
+                    is Double -> ed.putFloat(k, v.toFloat())
+                    is String -> ed.putString(k, v)
+                }
+            }
+            ed.apply()
+            reloadAll()
+            Toast.makeText(this, "اترجعت النسخة ✅", Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
+        }
+    }
+
+    // بنعيد تحميل كل حاجة من التخزين ونعيد جدولة المؤقتات الشغالة.
+    fun reloadAll() {
+        items.clear()
+        accounts.clear()
+        colors.clear()
+        links.clear()
+        try { load() } catch (_: Throwable) {}
+        try { loadAccounts() } catch (_: Throwable) {}
+        try { loadColors() } catch (_: Throwable) {}
+        try { loadLinks() } catch (_: Throwable) {}
+        items.forEach { if (it.name !in accounts) accounts.add(it.name) }
+        soundOn = sp().getBoolean("sound", true)
+        gradual = sp().getBoolean("gradual", true)
+        refreshAccounts()
+        refreshSoundBtn()
+        refreshToneUi()
+        rebuild()
+        val now = System.currentTimeMillis()
+        items.filter { it.endAt > now }.forEach {
+            try { schedule(it) } catch (_: Throwable) {}
+        }
+        TimerWidget.refresh(this)
+    }
+
+    // سجل المؤقتات اللي خلصت، مع زرار مسح.
+    fun showHistory() {
+        try {
+            val arr = History.entries(this)
+            if (arr.length() == 0) {
+                Toast.makeText(this, "السجل فاضي لسه", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val zone = ZoneId.of("Africa/Cairo")
+            val fmt = DateTimeFormatter.ofPattern("hh:mm a (d/M)")
+            val inner = LinearLayout(this)
+            inner.orientation = LinearLayout.VERTICAL
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val mins = o.optLong("d", 0L) / 60_000L
+                val tv = TextView(this)
+                val whenTxt = try {
+                    fmt.format(Instant.ofEpochMilli(o.optLong("e", 0L)).atZone(zone))
+                } catch (_: Throwable) {
+                    ""
+                }
+                tv.text = "• ${o.optString("n", "")} — $mins د — خلص $whenTxt"
+                tv.setTextColor(Color.WHITE)
+                tv.textSize = 14f
+                tv.setPadding(0, dp(7), 0, dp(7))
+                inner.addView(tv)
+            }
+            val sv = ScrollView(this)
+            sv.addView(inner)
+            val box = LinearLayout(this)
+            box.orientation = LinearLayout.VERTICAL
+            box.setPadding(dp(16), dp(10), dp(16), 0)
+            box.addView(sv, LinearLayout.LayoutParams(-1, dp(340)))
+            AlertDialog.Builder(this)
+                .setTitle("📜 السجل (${arr.length()})")
+                .setView(box)
+                .setPositiveButton("تمام", null)
+                .setNegativeButton("مسح السجل") { _, _ ->
+                    History.clear(this)
+                    Toast.makeText(this, "اتمسح السجل", Toast.LENGTH_SHORT).show()
+                }
+                .show()
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
         }
     }
 }
