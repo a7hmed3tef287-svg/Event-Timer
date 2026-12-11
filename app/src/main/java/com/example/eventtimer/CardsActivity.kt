@@ -206,8 +206,9 @@ abstract class CardsActivity : ToolsActivity() {
                     val soon = left < 60_000
                     h.time.setTextColor(if (soon) Color.parseColor("#FF6B6B") else cGold)
                     bg.setColor(if (soon) cRed else cCard)
+                    val dur = h.item.durMs.coerceAtLeast(1L)
                     h.bar.progress =
-                        (((h.item.durMs - left) * 1000) / h.item.durMs).toInt().coerceIn(0, 1000)
+                        (((h.item.durMs - left) * 1000) / dur).toInt().coerceIn(0, 1000)
                 }
                 h.restart.visibility = if (ready) View.VISIBLE else View.GONE
                 if (ready && !h.ready) {
@@ -220,7 +221,7 @@ abstract class CardsActivity : ToolsActivity() {
                 h.ready = ready
             }
         } catch (e: Throwable) {
-            handler.removeCallbacks(tick)
+            android.util.Log.e("eventtimer", "update failed", e)
             showError(android.util.Log.getStackTraceString(e))
         }
     }
