@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.io.File
 
 abstract class ToolsActivity : BaseActivity() {
     fun pickColor(n: String) {
@@ -160,9 +161,38 @@ abstract class ToolsActivity : BaseActivity() {
         else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
     }
 
-    fun toneName(): String = try {
-        RingtoneManager.getRingtone(this, toneUri()).getTitle(this)
-    } catch (_: Throwable) { "الافتراضية" }
+    fun toneName(): String {
+        val saved = getSharedPreferences("t", MODE_PRIVATE).getString("toneLabel", "") ?: ""
+        if (saved.isNotEmpty()) return saved
+        return try {
+            RingtoneManager.getRingtone(this, toneUri()).getTitle(this)
+        } catch (_: Throwable) { "الافتراضية" }
+    }
+
+    // النغمة اللي بنشغّلها فعلاً: النسخة اللي جوه التطبيق لو موجودة، وإلا الرابط الأصلي.
+    fun tonePlayUri(): Uri {
+        val p = getSharedPreferences("t", MODE_PRIVATE).getString("toneFile", "") ?: ""
+        if (p.isNotEmpty()) {
+            val f = File(p)
+            if (f.exists() && f.length() > 0L) return Uri.fromFile(f)
+        }
+        return toneUri()
+    }
+
+    // بننسخ النغمة جوه التطبيق عشان تتشغّل من غير صلاحيات ولا مشاكل قراءة وقت المنبّه.
+    fun copyTone(u: Uri): File? = try {
+        val dir = File(filesDir, "tones").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val ext = (u.lastPathSegment ?: "").substringAfterLast('.', "bin").take(6)
+        val out = File(dir, "tone.$ext")
+        val input = contentResolver.openInputStream(u)
+        if (input == null) null else {
+            input.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+            if (out.length() > 0L) out else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
 
     fun refreshToneUi() {
         toneLabel.text = "🎵 النغمة: " + toneName()
@@ -171,6 +201,25 @@ abstract class ToolsActivity : BaseActivity() {
     }
 
     fun pickTone() {
+        // صلاحية قراءة الملفات الصوتية: محتاجينها بس عشان ننسخ النغمة جوه التطبيق.
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+        try {
+            if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(perm), 78)
+                return
+            }
+        } catch (_: Throwable) {
+        }
+        openTonePicker()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 78) openTonePicker()
+    }
+
+    private fun openTonePicker() {
         try {
             val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
             i.putExtra(
@@ -192,8 +241,21 @@ abstract class ToolsActivity : BaseActivity() {
         super.onActivityResult(req, res, data)
         if (req == 77 && res == RESULT_OK) {
             val u: Uri? = data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            getSharedPreferences("t", MODE_PRIVATE).edit()
-                .putString("tone", u?.toString() ?: "").apply()
+            val sp = getSharedPreferences("t", MODE_PRIVATE)
+            sp.edit().putString("tone", u?.toString() ?: "").apply()
+            var label = ""
+            try {
+                if (u != null) label = RingtoneManager.getRingtone(this, u)?.getTitle(this) ?: ""
+            } catch (_: Throwable) {
+            }
+            val copy = if (u != null) copyTone(u) else null
+            sp.edit()
+                .putString("toneFile", copy?.absolutePath ?: "")
+                .putString("toneLabel", label)
+                .apply()
+            if (u != null && copy == null) {
+                Toast.makeText(this, "مش قادر أقرا النغمة دي، جرّب نغمة تانية", Toast.LENGTH_LONG).show()
+            }
             refreshToneUi()
         }
     }
@@ -201,7 +263,7 @@ abstract class ToolsActivity : BaseActivity() {
     fun testSound() {
         try {
             testR?.stop()
-            val r = RingtoneManager.getRingtone(this, toneUri())
+            val r = RingtoneManager.getRingtone(this, tonePlayUri())
             r.audioAttributes =
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
             r.play()
@@ -306,6 +368,12 @@ abstract class ToolsActivity : BaseActivity() {
             override fun onStopTrackingTouch(s: SeekBar) { testSound() }
         })
         soundPanel.addView(seek)
+
+        val updBtn = btn("🔄 تحقق من التحديث", "#2EC4B6")
+        updBtn.textSize = 13f
+        updBtn.setOnClickListener { Updater.check(this, false) }
+        soundPanel.addView(updBtn, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+
         soundToggle.setOnClickListener {
             soundPanel.visibility =
                 if (soundPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
