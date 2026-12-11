@@ -25,7 +25,18 @@ jobs:
 
       - name: Build portable app image
         working-directory: desktop
-        run: gradle --no-daemon createDistributable
+        shell: pwsh
+        run: |
+          gradle --no-daemon createDistributable
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "gradle createDistributable exited with $code"
+            Get-ChildItem build/compose/logs -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "===== LOGFILE $($_.FullName)"
+              Get-Content $_.FullName -Raw
+            }
+            exit $code
+          }
 
       - name: Build MSI installer (best effort)
         continue-on-error: true
