@@ -1,105 +1,170 @@
 package com.example.eventtimer
 
-import android.app.*
-import android.content.Context
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 
 class AlarmService : Service() {
+
     private var player: MediaPlayer? = null
     private val h = Handler(Looper.getMainLooper())
     private var vol = 1f
+    private var focus: AudioFocusRequest? = null
+
     private val ramp = object : Runnable {
         override fun run() {
             vol = (vol + 0.07f).coerceAtMost(1f)
-            try { player?.setVolume(vol, vol) } catch (_: Throwable) {}
+            try {
+                player?.setVolume(vol, vol)
+            } catch (_: Throwable) {
+            }
             if (vol < 1f) h.postDelayed(this, 1000)
         }
     }
 
+    private val autoStop = Runnable { shutdown() }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        if (i?.action == "STOP") { shutdown(); return START_NOT_STICKY }
+        if (i?.action == "STOP") {
+            shutdown()
+            return START_NOT_STICKY
+        }
         val name = i?.getStringExtra("name") ?: ""
+        startForeground(999001, buildNotification(name))
+        requestFocus()
+        if (player == null) startPlayer()
+        h.removeCallbacks(autoStop)
+        h.postDelayed(autoStop, 120_000L)
+        return START_NOT_STICKY
+    }
+
+    private fun requestFocus() {
+        try {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs)
+                .build()
+            am.requestAudioFocus(focus!!)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startPlayer() {
+        val sp = getSharedPreferences("t", 0)
+        val tone = sp.getString("tone", "") ?: ""
+        val gradual = sp.getBoolean("gradual", true)
+        if (tone.isNotEmpty() && play(Uri.parse(tone), gradual)) return
+        val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        if (fallback != null) play(fallback, gradual)
+    }
+
+    private fun play(uri: Uri, gradual: Boolean): Boolean = try {
+        val mp = MediaPlayer()
+        mp.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        // ده اللي بيخلي الصوت يفضل شغال والشاشة مقفولة
+        mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
+        mp.setDataSource(this, uri)
+        mp.isLooping = true
+        vol = if (gradual) 0.05f else 1f
+        mp.setVolume(vol, vol)
+        mp.setOnPreparedListener { p ->
+            try {
+                p.start()
+                if (gradual) h.postDelayed(ramp, 1000)
+            } catch (_: Throwable) {
+            }
+        }
+        mp.setOnErrorListener { _, _, _ -> true }
+        mp.prepareAsync()
+        player = mp
+        true
+    } catch (t: Throwable) {
+        false
+    }
+
+    private fun shutdown() {
+        h.removeCallbacksAndMessages(null)
+        try {
+            player?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            player?.release()
+        } catch (_: Throwable) {
+        }
+        player = null
+        try {
+            focus?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
+        } catch (_: Throwable) {
+        }
+        focus = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun buildNotification(name: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        val ch = NotificationChannel("ring", "منبّه شغال", NotificationManager.IMPORTANCE_HIGH)
-        ch.setSound(null, null)
-        ch.enableVibration(true)
-        ch.vibrationPattern = longArrayOf(0, 600, 300, 600)
+        val ch = NotificationChannel("ring", "منبّه شغال", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 600, 300, 600)
+        }
         nm.createNotificationChannel(ch)
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 2,
-            Intent(this, AlarmService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
-        val act = Notification.Action.Builder(
-            Icon.createWithResource(this, android.R.drawable.ic_media_pause), "إيقاف", stop).build()
-        val n = Notification.Builder(this, "ring")
+
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this, 2,
+            Intent(this, AlarmService::class.java).setAction("STOP"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val action = Notification.Action.Builder(
+            Icon.createWithResource(this, android.R.drawable.ic_media_pause), "إيقاف", stop
+        ).build()
+
+        return Notification.Builder(this, "ring")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(name)
             .setContentText("خلص الوقت، استلم الجايزة")
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_ALARM)
-            .addAction(act)
+            .addAction(action)
             .build()
-        if (Build.VERSION.SDK_INT >= 29)
-            startForeground(999001, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        else startForeground(999001, n)
-        if (player == null) startPlayer()
-        h.removeCallbacks(autoStop)
-        h.postDelayed(autoStop, 120_000)
-        return START_NOT_STICKY
-    }
-
-    private val autoStop = Runnable { shutdown() }
-
-    private fun play(uri: Uri, gradual: Boolean): Boolean {
-        return try {
-            val p = MediaPlayer()
-            p.setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            p.setDataSource(this, uri)
-            p.isLooping = true
-            vol = if (gradual) 0.05f else 1f
-            p.setVolume(vol, vol)
-            p.prepare()
-            p.start()
-            player = p
-            if (gradual) h.postDelayed(ramp, 1000)
-            true
-        } catch (e: Throwable) { false }
-    }
-
-    private fun startPlayer() {
-        val sp = getSharedPreferences("t", Context.MODE_PRIVATE)
-        val saved = sp.getString("tone", "") ?: ""
-        val gradual = sp.getBoolean("gradual", true)
-        val def = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        val ok = saved.isNotEmpty() && play(Uri.parse(saved), gradual)
-        if (!ok) play(def, gradual)
-    }
-
-    private fun shutdown() {
-        h.removeCallbacksAndMessages(null)
-        try { player?.stop() } catch (_: Throwable) {}
-        try { player?.release() } catch (_: Throwable) {}
-        player = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     override fun onDestroy() {
         h.removeCallbacksAndMessages(null)
-        try { player?.release() } catch (_: Throwable) {}
+        try {
+            player?.release()
+        } catch (_: Throwable) {
+        }
         player = null
         super.onDestroy()
     }
