@@ -217,6 +217,7 @@ abstract class CardsActivity : ToolsActivity() {
                             h.card.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
                         }.start()
                     TimerWidget.refresh(this)
+                    History.addFromPrefs(this, h.item.id, h.item.name)
                 }
                 h.ready = ready
             }
