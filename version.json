@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
-  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.4/app-debug.apk",
-  "sha256": "00a9b0ae0426237bd1d06baeffa2027e6154d665efa61d84a9a959a16f9f6341",
-  "notes": "نسخة احتياطية واسترجاع من شاشة الأدوات، والتحديث بقى بيعرض نسبة التحميل وبيتأكد من الملف قبل ما يسطّبه، ومش هيسألك تاني عن نسخة قلت عليها بعدين."
+  "versionCode": 6,
+  "versionName": "1.5",
+  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.5/app-debug.apk",
+  "sha256": "d8809dda57c6f46f69af96885eae0a5613f7fea482edb01a0c33654725b186b4",
+  "notes": "التحديث بقى بيجيب آخر نسخة من غير كاش، ولو السيرفر رجّع نسخة قديمة بيرجع لـ GitHub API. وكل اللي في 1.4 موجود: النسخة الاحتياطية والاسترجاع، وشريط تحميل التحديث، والتحقق من الملف."
 }
