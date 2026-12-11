@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
-  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.5/app-debug.apk",
-  "sha256": "d8809dda57c6f46f69af96885eae0a5613f7fea482edb01a0c33654725b186b4",
-  "notes": "التحديث بقى بيجيب آخر نسخة من غير كاش، ولو السيرفر رجّع نسخة قديمة بيرجع لـ GitHub API. وكل اللي في 1.4 موجود: النسخة الاحتياطية والاسترجاع، وشريط تحميل التحديث، والتحقق من الملف."
+  "versionCode": 7,
+  "versionName": "1.6",
+  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.6/app-debug.apk",
+  "sha256": "cc676428eada1caebfa2564d3351609d4a3beece5a3761eea41ccd46ad39bfa6",
+  "notes": "المنبهات بقت بترجع تشتغل أول ما تفتح التطبيق حتى لو النظام أو منظّف البطارية لغاهم، وفيه شرائح بدء سريع لـ 5 و10 و15 و30 دقيقة، وسجل للمؤقتات اللي خلصت، والنسخة الاحتياطية والاسترجاع بقوا موجودين في شاشة الأدوات."
 }
