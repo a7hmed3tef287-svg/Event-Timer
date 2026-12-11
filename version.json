@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
-  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.1/app-debug.apk",
-  "notes": "المنبّه بقى دقيق، والصوت بيكمّل والشاشة مقفولة، وإشعار واحد بس لكل مؤقت، والتطبيق بقى بيدوّر على التحديثات لوحده."
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "https://github.com/a7hmed3tef287-svg/Event-Timer/releases/download/v1.2/app-debug.apk",
+  "notes": "إصلاح تغيير النغمة: النغمة اللي تختارها بقت هي اللي بترن فعلاً، والاهتزاز رجع في وضع الصوت المقفول، ولو النغمة مش مقروءة بيشتغل صوت المنبّه الافتراضي، ولو النظام منع تشغيل الخدمة الإشعار بيرن بنفس النغمة."
 }
