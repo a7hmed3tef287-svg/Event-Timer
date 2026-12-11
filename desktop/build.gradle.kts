@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.example.eventtimer"
-version = "1.7.0"
+version = "1.1.0"
 
 kotlin {
     jvmToolchain(17)
@@ -32,7 +32,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "EventTimer"
-            packageVersion = "1.7.0"
+            packageVersion = "1.1.0"
             description = "مؤقت الإيفنت - Event Timer"
             vendor = "Event Timer"
             copyright = "© 2026 Event Timer"
