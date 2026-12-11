@@ -16,7 +16,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - run: gradle assembleDebug
+      - name: Restore signing keystore from secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "ANDROID_KEYSTORE_B64 secret is missing"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/eventtimer.jks"
+          ls -l "$RUNNER_TEMP/signing/eventtimer.jks"
+      - name: Build debug APK
+        env:
+          ET_KEYSTORE: ${{ runner.temp }}/signing/eventtimer.jks
+          ET_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ET_KEY_ALIAS: eventtimer
+        run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: EventTimer-apk
