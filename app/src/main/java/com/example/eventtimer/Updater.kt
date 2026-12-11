@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -21,8 +20,9 @@ import java.security.MessageDigest
 
 /**
  * نظام تحديث بسيط:
- * 1) التطبيق بيقرأ version.json من لينك ثابت.
- * 2) لو versionCode اللي في الملف أكبر من اللي متسطّب، بيسأل المستخدم.
+ * 1) التطبيق بيقرأ version.json من لينك ثابت، بطلب مابيتكاشش (باراميتر وقت + هيدرز no-cache).
+ * 2) لو الملف رجع نسخة قديمة أو الطلب فشل، بنسأل GitHub API مباشرة
+ *    (محتوى version.json الأول، وبعدين آخر إصدار) عشان الكاش ما يخدعناش.
  * 3) بينزّل الـ APK في الكاش، بيتأكد من الـ sha256، وبعدين يفتح شاشة التسطيب.
  *
  * لو المستخدم دوس "بعدين" بنفتكر النسخة دي ومش بنسأل عليها تاني،
@@ -30,30 +30,43 @@ import java.security.MessageDigest
  */
 object Updater {
 
-    private const val VERSION_URL = "https://raw.githubusercontent.com/a7hmed3tef287-svg/Event-Timer/main/version.json"
+    private const val REPO = "a7hmed3tef287-svg/Event-Timer"
+    private const val VERSION_URL = "https://raw.githubusercontent.com/$REPO/main/version.json"
+    private const val API_CONTENTS = "https://api.github.com/repos/$REPO/contents/version.json"
+    private const val API_LATEST = "https://api.github.com/repos/$REPO/releases/latest"
     private const val APK_MIME = "application/vnd.android.package-archive"
     private const val PREF = "t"
+
+    // معلومات النسخة الجديدة، سواء جات من version.json أو من GitHub API.
+    private class Info(
+        val code: Int,
+        val name: String,
+        val url: String,
+        val notes: String,
+        val sha: String,
+        val byName: Boolean
+    )
+
+    private fun keyOf(i: Info): Int = if (i.byName) codeFromName(i.name) else i.code
 
     fun check(a: Activity, silent: Boolean = true) {
         Thread {
             try {
-                val j = JSONObject(httpGet(VERSION_URL))
-                val latest = j.getInt("versionCode")
-                val name = j.optString("versionName", "")
-                val url = j.getString("apkUrl")
-                val notes = j.optString("notes", "")
-                val sha = j.optString("sha256", "").trim().lowercase()
-                val current = currentVersionCode(a)
+                val curCode = currentVersionCode(a)
+                val curName = currentVersionName(a)
                 val skipped = a.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt("skipCode", 0)
+                val info = fetchInfo()
+                val newer = info != null && (
+                    if (info.byName) codeFromName(info.name) > codeFromName(curName)
+                    else info.code.toLong() > curCode
+                    )
                 a.runOnUiThread {
-                    if (latest > current && latest != skipped) {
-                        askToUpdate(a, name, notes, url, sha, latest)
-                    } else if (!silent) {
-                        toast(
-                            a,
-                            if (latest > current) "في نسخة $name متجاهلها. هتلاقيها في شاشة الأدوات."
-                            else "إنت على آخر نسخة"
-                        )
+                    when {
+                        newer && info != null && keyOf(info) != skipped ->
+                            askToUpdate(a, info.name, info.notes, info.url, info.sha, keyOf(info))
+                        !silent && newer ->
+                            toast(a, "في نسخة ${info?.name ?: ""} متجاهلها. هتلاقيها في شاشة الأدوات.")
+                        !silent -> toast(a, "إنت على آخر نسخة")
                     }
                 }
             } catch (t: Throwable) {
@@ -62,19 +75,89 @@ object Updater {
         }.start()
     }
 
+    // الترتيب: version.json مابيتكاشش، وبعدين محتوى version.json من الـ API، وبعدين آخر إصدار.
+    private fun fetchInfo(): Info? {
+        val fromRaw = try {
+            val j = JSONObject(httpGet(VERSION_URL + "?t=" + System.currentTimeMillis()))
+            Info(
+                j.getInt("versionCode"),
+                j.optString("versionName", ""),
+                j.getString("apkUrl"),
+                j.optString("notes", ""),
+                j.optString("sha256", "").trim().lowercase(),
+                false
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (fromRaw != null) return fromRaw
+        return fromApiContents() ?: fromApiLatest()
+    }
+
+    private fun fromApiContents(): Info? = try {
+        val body = httpGet(
+            API_CONTENTS + "?t=" + System.currentTimeMillis(),
+            "application/vnd.github.raw"
+        )
+        val j = JSONObject(body)
+        Info(
+            j.getInt("versionCode"),
+            j.optString("versionName", ""),
+            j.getString("apkUrl"),
+            j.optString("notes", ""),
+            j.optString("sha256", "").trim().lowercase(),
+            false
+        )
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun fromApiLatest(): Info? = try {
+        val j = JSONObject(httpGet(API_LATEST, "application/vnd.github+json"))
+        val tag = j.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
+        var url = ""
+        val assets = j.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                if (asset.optString("name", "").endsWith(".apk")) {
+                    url = asset.optString("browser_download_url", "")
+                    break
+                }
+            }
+        }
+        if (tag.isBlank() || url.isBlank()) null
+        else Info(-1, tag, url, "", "", true)
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun codeFromName(n: String): Int {
+        val parts = n.trim().split(".")
+        val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        return major * 1000 + minor
+    }
+
     private fun currentVersionCode(c: Context): Long {
         val pi = c.packageManager.getPackageInfo(c.packageName, 0)
         return if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
     }
 
-    private fun askToUpdate(a: Activity, name: String, notes: String, url: String, sha: String, latest: Int) {
+    private fun currentVersionName(c: Context): String = try {
+        c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: ""
+    } catch (_: Throwable) {
+        ""
+    }
+
+    private fun askToUpdate(a: Activity, name: String, notes: String, url: String, sha: String, key: Int) {
         AlertDialog.Builder(a)
             .setTitle(if (name.isBlank()) "تحديث جديد" else "تحديث جديد $name")
             .setMessage(notes.ifBlank { "فيه نسخة أحدث من التطبيق." })
             .setPositiveButton("نزّل") { _, _ -> download(a, url, sha) }
             .setNegativeButton("بعدين") { _, _ ->
                 a.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-                    .putInt("skipCode", latest).apply()
+                    .putInt("skipCode", key).apply()
                 toast(a, "تمام، مش هسألك تاني عن النسخة دي")
             }
             .show()
@@ -91,8 +174,8 @@ object Updater {
         val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
         bar.max = 100
         bar.progress = 0
-        box.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        box.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val dlg = AlertDialog.Builder(a)
             .setTitle("بنزّل التحديث…")
             .setView(box)
@@ -203,12 +286,14 @@ object Updater {
         )
     }
 
-    private fun httpGet(u: String): String {
+    private fun httpGet(u: String, accept: String? = null): String {
         val conn = (URL(u).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15000
             readTimeout = 15000
-            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+            setRequestProperty("Pragma", "no-cache")
+            if (accept != null) setRequestProperty("Accept", accept)
         }
         return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
     }
