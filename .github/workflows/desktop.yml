@@ -1,0 +1,64 @@
+name: Build Desktop (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build portable app image
+        working-directory: desktop
+        run: gradle --no-daemon createDistributable
+
+      - name: Build MSI installer (best effort)
+        continue-on-error: true
+        working-directory: desktop
+        run: gradle --no-daemon packageMsi
+
+      - name: Zip the portable build
+        shell: pwsh
+        run: |
+          $app = "desktop/build/compose/binaries/main/app"
+          $src = Get-ChildItem $app -Directory | Select-Object -First 1
+          if ($null -eq $src) { throw "app image not found in $app" }
+          Compress-Archive -Path "$($src.FullName)\*" -DestinationPath "EventTimer-Windows-portable.zip" -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: EventTimer-Windows
+          path: |
+            EventTimer-Windows-portable.zip
+            desktop/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: warn
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v1.7-desktop"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Event Timer للويندوز 1.7" --notes "نسخة سطح المكتب: مؤقتات بأسماء، شرائح 5/10/15/30، منبّه حقيقي بيرن والنافذة مقفولة، أيقونة تراى بإيقاف/اسنوز، سجل، ونسخة احتياطية."
+          }
+          $files = @("EventTimer-Windows-portable.zip")
+          Get-ChildItem "desktop/build/compose/binaries/main/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $files += $_.FullName }
+          gh release upload $tag @files --clobber
