@@ -21,6 +21,7 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val name = i.getStringExtra("name") ?: ""
         val id = i.getIntExtra("id", 0)
+        History.addFromPrefs(c, id, name)
         val sp = c.getSharedPreferences("t", 0)
         val soundOn = sp.getBoolean("sound", true)
         val tone = sp.getString("tone", "") ?: ""
