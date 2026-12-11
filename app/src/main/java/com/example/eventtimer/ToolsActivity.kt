@@ -532,7 +532,7 @@ abstract class ToolsActivity : BaseActivity() {
         rebuild()
         val now = System.currentTimeMillis()
         items.filter { it.endAt > now }.forEach {
-            try { schedule(it) } catch (_: Throwable) {}
+            try { Scheduler.schedule(this, it.id, it.name, it.endAt) } catch (_: Throwable) {}
         }
         TimerWidget.refresh(this)
     }
