@@ -33,9 +33,9 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "EventTimer"
             packageVersion = "1.1.0"
-            description = "مؤقت الإيفنت - Event Timer"
+            description = "Event Timer - countdown timers for game events"
             vendor = "Event Timer"
-            copyright = "© 2026 Event Timer"
+            copyright = "(c) 2026 Event Timer"
             windows {
                 menu = true
                 shortcut = true
