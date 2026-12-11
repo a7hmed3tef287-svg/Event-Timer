@@ -2,6 +2,15 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+
+// مفتاح التوقيع بييجي من الـ secrets وقت البناء (متغيرات بيئة من الـ workflow)،
+// مش موجود في الريبو. لو المتغيرات مش موجودة (بناء محلي) بنرجع لمفتاح الديبج الافتراضي.
+def ksPath = System.getenv("ET_KEYSTORE") ?: ""
+def ksStorePassword = System.getenv("ET_STORE_PASSWORD") ?: ""
+def ksKeyAlias = System.getenv("ET_KEY_ALIAS") ?: "eventtimer"
+def ksKeyPassword = System.getenv("ET_KEY_PASSWORD") ?: ""
+def hasKey = ksPath != "" && file(ksPath).exists()
+
 android {
     namespace 'com.example.eventtimer'
     compileSdk 34
@@ -14,18 +23,20 @@ android {
     }
     signingConfigs {
         stable {
-            storeFile file("eventtimer.jks")
-            storePassword "eventtimer2026"
-            keyAlias "eventtimer"
-            keyPassword "eventtimer2026"
+            if (hasKey) {
+                storeFile file(ksPath)
+                storePassword ksStorePassword
+                keyAlias ksKeyAlias
+                keyPassword ksKeyPassword
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.stable
+            if (hasKey) signingConfig signingConfigs.stable
         }
         release {
-            signingConfig signingConfigs.stable
+            if (hasKey) signingConfig signingConfigs.stable
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
