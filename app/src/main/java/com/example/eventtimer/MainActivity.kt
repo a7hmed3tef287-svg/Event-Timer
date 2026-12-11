@@ -50,6 +50,14 @@ class MainActivity : CardsActivity(), SensorEventListener {
         try { loadColors() } catch (e: Throwable) { colors.clear() }
         try { loadLinks() } catch (e: Throwable) { links.clear() }
         items.forEach { if (it.name !in accounts) accounts.add(it.name) }
+        // إعادة جدولة المؤقتات الشغالة: لو النظام قفل التطبيق أو منظّف البطارية لغى المنبهات،
+        // من غير السطر ده العدّاد بيفضل شغال على الشاشة والمنبّه مايجيش خالص.
+        run {
+            val nowMs = System.currentTimeMillis()
+            items.filter { it.endAt > nowMs }.forEach {
+                try { schedule(it) } catch (_: Throwable) {}
+            }
+        }
         buildUi()
         Updater.check(this)
         setAddOpen(items.isEmpty())
@@ -158,6 +166,16 @@ class MainActivity : CardsActivity(), SensorEventListener {
         quickScroll.addView(quickRow)
         addPanel.addView(quickScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
+        // بدء سريع: شريحة واحدة بتعمل مؤقت فوراً بنفس بيانات الإضافة العادية.
+        val presetRow = LinearLayout(this)
+        presetRow.orientation = LinearLayout.HORIZONTAL
+        listOf(5, 10, 15, 30).forEach { m ->
+            val c = chip("⚡ $m د", Color.parseColor("#2EC4B6"))
+            c.setOnClickListener { quickAdd(m) }
+            presetRow.addView(c, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+        }
+        addPanel.addView(presetRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         val gap = LinearLayout.LayoutParams(0, -2, 1f)
@@ -213,5 +231,34 @@ class MainActivity : CardsActivity(), SensorEventListener {
         root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         refreshAccounts()
+    }
+
+    // مؤقت فوري من شريحة البدء السريع: نفس مسار الإضافة (حفظ + جدولة + تسجيل الحساب).
+    fun quickAdd(minutes: Int) {
+        try {
+            var n = nameF.text.toString().trim()
+            if (n.isEmpty()) n = accounts.lastOrNull() ?: items.lastOrNull()?.name ?: ""
+            if (n.isEmpty()) {
+                Toast.makeText(this, "اكتب اسم الحساب الأول، وبعد كده الشرائح هتشتغل لوحدها", Toast.LENGTH_LONG).show()
+                setAddOpen(true)
+                return
+            }
+            val dur = minutes * 60_000L
+            val now = System.currentTimeMillis()
+            val item = TimerItem((now % 1_000_000_000L).toInt(), n, dur, now + dur)
+            items.add(item)
+            save()
+            schedule(item)
+            if (n !in accounts) {
+                accounts.add(n)
+                saveAccounts()
+                refreshAccounts()
+            }
+            lastAddedId = item.id
+            rebuild()
+            Toast.makeText(this, "بدأ مؤقت $minutes دقيقة لـ $n", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            showError(android.util.Log.getStackTraceString(e))
+        }
     }
 }
