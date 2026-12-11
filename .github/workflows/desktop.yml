@@ -40,6 +40,30 @@ jobs:
           if ($null -eq $src) { throw "app image not found in $app" }
           Compress-Archive -Path "$($src.FullName)\*" -DestinationPath "EventTimer-Windows-portable.zip" -Force
 
+      - name: Update desktop-version.json
+        shell: pwsh
+        run: |
+          $src = Get-Content "desktop/src/main/kotlin/com/example/eventtimer/Version.kt" -Raw
+          $code = [regex]::Match($src, 'CODE\s*=\s*(\d+)').Groups[1].Value
+          $name = [regex]::Match($src, 'NAME\s*=\s*"([^"]+)"').Groups[1].Value
+          $msi = Get-ChildItem "desktop/build/compose/binaries/main/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { $asset = $msi.FullName; $assetName = $msi.Name } else { $asset = "EventTimer-Windows-portable.zip"; $assetName = "EventTimer-Windows-portable.zip" }
+          $sha = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          $tag = "v$name-desktop"
+          $obj = [ordered]@{
+            versionCode = [int]$code
+            versionName = $name
+            assetUrl    = "https://github.com/${{ github.repository }}/releases/download/$tag/$assetName"
+            sha256      = $sha
+            notes       = "نسخة $name للويندوز."
+          }
+          $obj | ConvertTo-Json | Set-Content "desktop-version.json" -Encoding utf8
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add desktop-version.json
+          git commit -m "desktop-version.json: $name ($code)" || echo "no change"
+          git push || echo "push skipped"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -54,10 +78,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.7-desktop"
+          $tag = "v1.1-desktop"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "Event Timer للويندوز 1.7" --notes "نسخة سطح المكتب: مؤقتات بأسماء، شرائح 5/10/15/30، منبّه حقيقي بيرن والنافذة مقفولة، أيقونة تراى بإيقاف/اسنوز، سجل، ونسخة احتياطية."
+            gh release create $tag --title "Event Timer للويندوز 1.1" --notes "نسخة سطح المكتب: مؤقتات بأسماء، شرائح 5/10/15/30، منبّه حقيقي بيرن والنافذة مقفولة، أيقونة تراى بإيقاف/اسنوز، سجل، ونسخة احتياطية."
           }
           $files = @("EventTimer-Windows-portable.zip")
           Get-ChildItem "desktop/build/compose/binaries/main/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $files += $_.FullName }
