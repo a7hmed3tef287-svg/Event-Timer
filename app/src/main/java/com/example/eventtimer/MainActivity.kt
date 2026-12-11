@@ -51,6 +51,7 @@ class MainActivity : CardsActivity(), SensorEventListener {
         try { loadLinks() } catch (e: Throwable) { links.clear() }
         items.forEach { if (it.name !in accounts) accounts.add(it.name) }
         buildUi()
+        Updater.check(this)
         setAddOpen(items.isEmpty())
         rebuild()
         sp.getString("crash", null)?.let {
