@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import java.io.File
 
 class AlarmService : Service() {
 
@@ -24,6 +25,10 @@ class AlarmService : Service() {
     private val h = Handler(Looper.getMainLooper())
     private var vol = 1f
     private var focus: AudioFocusRequest? = null
+    private val sources = mutableListOf<Uri>()
+    private var playing = false
+    private var gradualOn = true
+    private val watchdog = Runnable { if (!playing) nextSource() }
 
     private val ramp = object : Runnable {
         override fun run() {
@@ -69,16 +74,46 @@ class AlarmService : Service() {
         }
     }
 
+    // بنجرّب المصادر بالترتيب: نسخة النغمة اللي جوه التطبيق، وبعدين رابط النغمة،
+    // وبعدين نغمة المنبّه الافتراضية. أول واحد بيشتغل هو اللي بيفضل شغال.
     private fun startPlayer() {
         val sp = getSharedPreferences("t", 0)
+        val toneFile = sp.getString("toneFile", "") ?: ""
         val tone = sp.getString("tone", "") ?: ""
-        val gradual = sp.getBoolean("gradual", true)
-        if (tone.isNotEmpty() && play(Uri.parse(tone), gradual)) return
-        val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        if (fallback != null) play(fallback, gradual)
+        gradualOn = sp.getBoolean("gradual", true)
+        sources.clear()
+        if (toneFile.isNotEmpty()) {
+            val f = File(toneFile)
+            if (f.exists() && f.length() > 0L) sources.add(Uri.fromFile(f))
+        }
+        if (tone.isNotEmpty()) {
+            try {
+                sources.add(Uri.parse(tone))
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { sources.add(it) }
+        } catch (_: Throwable) {
+        }
+        playing = false
+        nextSource()
     }
 
-    private fun play(uri: Uri, gradual: Boolean): Boolean = try {
+    private fun nextSource() {
+        h.removeCallbacks(watchdog)
+        try {
+            player?.release()
+        } catch (_: Throwable) {
+        }
+        player = null
+        playing = false
+        if (sources.isEmpty()) return
+        val uri = sources.removeAt(0)
+        if (!play(uri)) h.post { nextSource() }
+    }
+
+    private fun play(uri: Uri): Boolean = try {
         val mp = MediaPlayer()
         mp.setAudioAttributes(
             AudioAttributes.Builder()
@@ -90,18 +125,25 @@ class AlarmService : Service() {
         mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
         mp.setDataSource(this, uri)
         mp.isLooping = true
-        vol = if (gradual) 0.05f else 1f
+        vol = if (gradualOn) 0.05f else 1f
         mp.setVolume(vol, vol)
         mp.setOnPreparedListener { p ->
             try {
                 p.start()
-                if (gradual) h.postDelayed(ramp, 1000)
+                playing = true
+                h.removeCallbacks(watchdog)
+                if (gradualOn) h.postDelayed(ramp, 1000)
             } catch (_: Throwable) {
+                h.post { nextSource() }
             }
         }
-        mp.setOnErrorListener { _, _, _ -> true }
-        mp.prepareAsync()
+        mp.setOnErrorListener { _, _, _ ->
+            if (!playing) h.post { nextSource() }
+            true
+        }
         player = mp
+        mp.prepareAsync()
+        h.postDelayed(watchdog, 3000L)
         true
     } catch (t: Throwable) {
         false
@@ -118,6 +160,7 @@ class AlarmService : Service() {
         } catch (_: Throwable) {
         }
         player = null
+        playing = false
         try {
             focus?.let { getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         } catch (_: Throwable) {
